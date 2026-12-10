@@ -422,6 +422,7 @@ For the ReShade add-on, edit here with MSFS closed. During a flight, use the Gla
         browse.Enabled=!busy; enabled.Enabled=!busy && complete&&!addonRunning;
         engineVersions.Enabled=!busy;
         glass.ReShadeMode=complete?installedAddon:AddonMode;
+        glass.SupportsV11=complete&&GlassSettingsPanel.SupportsVersion(installed.engineVersion);
         glass.ShortcutRequiresUpdate=complete&&!installedAddon&&(installed.engineVersion=="1.0.0"||installed.engineVersion=="1.0.1");
         emptySettings.Visible=!complete;enabled.Visible=complete;glass.Visible=complete;note.Visible=complete&&note.Text.Length>0;
         glass.RefreshValues(!busy && complete&&!addonRunning,complete);
@@ -663,7 +664,7 @@ For the ReShade add-on, edit here with MSFS closed. During a flight, use the Gla
         latestEngine=currentRelease;
         try {
             // A verified graphics update must not lock settings behind an app update.
-            foreach(string version in new[]{"1.0.2","1.0.3","1.0.4","2.0.0"}) {
+            foreach(string version in new[]{"1.0.2","1.0.3","1.0.4","1.1.0","2.0.0"}) {
                 var updated=CurrentReceipt();updated.engineVersion=version;
                 File.WriteAllText(Receipt,new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(updated));RefreshState();
                 bool editable=!(addon&&SimulatorRunning());

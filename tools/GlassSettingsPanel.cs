@@ -44,6 +44,12 @@ internal sealed class GlassSettingsPanel : UserControl
     readonly Label reshadeGuide=new WsgLabel { Text="Use the Glass Cockpit DLSS Fix panel in ReShade.",AutoSize=true };
     internal bool ReShadeMode;
     internal bool ShortcutRequiresUpdate;
+    internal bool SupportsV11;
+    readonly Panel newHotkeys = new TableLayoutPanel { AutoSize=true, Dock=DockStyle.Top, ColumnCount=1 };
+    readonly Dictionary<string,Button> actionHotkeys=new Dictionary<string,Button>();
+    static readonly Dictionary<string,string> actionDefaults=new Dictionary<string,string>{{"fix_on_off","Ctrl+Shift+F9"},{"green_tint","Ctrl+Shift+F11"}};
+    internal static bool SupportsVersion(string version) { Version v;return Version.TryParse(version,out v)&&v>=new Version(1,1,0); }
+
     bool refreshing;
     readonly Button resetGlass, resetAdvanced, resetExperimental;
 
@@ -74,6 +80,19 @@ internal sealed class GlassSettingsPanel : UserControl
             }
         };
         AddLine(basic,shortcutHint);
+        AddLine(basic,newHotkeys);
+        foreach(var action in actionDefaults) {
+            string key=action.Key;
+            AddLine(newHotkeys,new WsgLabel {Text=key=="fix_on_off"?"Toggle glass fix shortcut":"Toggle green tint shortcut",AutoSize=true});
+            var btn=new WsgButton {Width=300,Height=34,AccessibleName=key=="fix_on_off"?"Change glass fix shortcut":"Change green tint shortcut"};
+            actionHotkeys.Add(key,btn);AddLine(newHotkeys,btn);
+            btn.Click+=delegate {using(var recorder=new ShortcutRecorder(ReadActionShortcut(key),key)) {
+                if(recorder.ShowDialog(this)!=DialogResult.OK)return;
+                try { SaveActionShortcut(key,recorder.Shortcut); }
+                catch(Exception e) { ParentDialogPosition.Show(this,e.Message,"Glass hotkey",MessageBoxButtons.OK,MessageBoxIcon.Information); }
+            }};
+        }
+        newHotkeys.Visible=false;
         Number(basic,"Line smoothing","line_smoothing",50,35,16,
             "0 is sharpest, 35 is the author's default, 50 is DLSS-like. Extra allows softer smoothing up to 100.");
         AddLine(basic,extra);
@@ -113,10 +132,12 @@ internal sealed class GlassSettingsPanel : UserControl
             "Uses depth to leave objects in front of a screen to the upscaler. Author default on.");
         Number(experimental, "Edge trim (100 = 1 pixel)", "edge_trim", 400, 0, 374,
             "Leaves the outer screen edge to the upscaler. Reverse of edge stretcher; default 0.");
+        Switch(experimental,"Painted screens","painted_screens",true,410,"Fixes painted display readouts such as the Fenix FCU. Official v1.1.0 and later; default on.");
+        switches["painted_screens"].Visible=false;
         resetExperimental = Reset(experimentalPage, "Reset experimental", 185, delegate {
             dark.Checked = false; seam.Checked = true;
             foreach (string key in new[] { "detail_clamp", "edge_fade", "angle_softening", "edge_stretch", "edge_trim" }) values[key].Value = 0;
-            foreach (var item in switches) item.Value.Checked = (bool)item.Value.Tag;
+            foreach (var item in switches) if(item.Key!="painted_screens"||SupportsV11)item.Value.Checked = (bool)item.Value.Tag;
         });
         flip.CheckedChanged += delegate { if (!refreshing) Save("jitter_positive", flip.Checked ? 0 : 1); };
         foreach(var page in pages) WsgTheme.OrderControls(page);
@@ -173,7 +194,7 @@ internal sealed class GlassSettingsPanel : UserControl
         var box=new WsgCheckBox { Text=text,AutoSize=true,Checked=fallback,Tag=fallback };
         switches.Add(key,box);AddLine(page,box);tips.SetToolTip(box,help);
         box.CheckedChanged+=delegate {
-            if(refreshing)return;
+            if(refreshing||key=="painted_screens"&&!SupportsV11)return;
             if(box.Checked&&(key=="temporal_aa"||key=="soft_smoothing"))switches[key=="temporal_aa"?"soft_smoothing":"temporal_aa"].Checked=false;
             Save(key,box.Checked?1:0);
         };
@@ -189,7 +210,20 @@ internal sealed class GlassSettingsPanel : UserControl
         GetPrivateProfileString("hotkeys","settings_window","Ctrl+Shift+F6",value,value.Capacity,ini());
         return value.ToString();
     }
+    string ReadActionShortcut(string key) {
+        var value=new StringBuilder(256);GetPrivateProfileString("hotkeys",key,actionDefaults[key],value,value.Capacity,ini());return value.ToString();
+    }
+    void SaveActionShortcut(string key,string shortcut) {
+        if(!Enabled||!SupportsV11)return;
+        string normalized=SettingsWindowShortcut.Normalize(shortcut,key);
+        foreach(var other in actionDefaults)if(other.Key!=key&&normalized!="None"&&String.Equals(normalized,ReadActionShortcut(other.Key),StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Choose a different shortcut; that one is already assigned.");
+        if(!ReShadeMode&&normalized!="None"&&String.Equals(normalized,ReadWindowShortcut(),StringComparison.OrdinalIgnoreCase))throw new ArgumentException("That shortcut opens the settings window.");
+        if(!File.Exists(ini())||!WritePrivateProfileString("hotkeys",key,normalized,ini()))throw new IOException("Could not save the shortcut.");
+        RefreshShortcut();
+    }
     void RefreshShortcut() {
+        newHotkeys.Visible=SupportsV11;switches["painted_screens"].Visible=SupportsV11;
+        foreach(var action in actionHotkeys)action.Value.Text=ReadActionShortcut(action.Key);
         windowShortcut.Visible=!ReShadeMode;reshadeGuide.Visible=ReShadeMode;
         windowShortcut.Enabled=!ReShadeMode&&!ShortcutRequiresUpdate;windowShortcut.Text=ReadWindowShortcut();
         shortcutLabel.Text=ReShadeMode?"In-flight settings":"Settings window shortcut";
@@ -199,6 +233,7 @@ internal sealed class GlassSettingsPanel : UserControl
     void SaveWindowShortcut(string shortcut) {
         if(!Enabled||ReShadeMode||ShortcutRequiresUpdate)return;
         string key=SettingsWindowShortcut.Normalize(shortcut);
+        if(SupportsV11)foreach(var action in actionDefaults)if(String.Equals(key,ReadActionShortcut(action.Key),StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Choose a different shortcut; that one is already assigned.");
         if(!File.Exists(ini()) || !WritePrivateProfileString("hotkeys","settings_window",key,ini()))
             throw new IOException("Could not save the shortcut. Check settings file write access.");
         RefreshShortcut();
@@ -318,6 +353,7 @@ internal sealed class GlassSettingsPanel : UserControl
             SaveWindowShortcut("Pause");
             RefreshShortcut();
             foreach (var item in switches) {
+                if(item.Key=="painted_screens"&&!SupportsV11)continue;
                 item.Value.Checked = !(bool)item.Value.Tag;
                 if (GetPrivateProfileInt("experimental", item.Key, 999, ini()) != (item.Value.Checked ? 1u : 0u)) throw new Exception("Switch write failed: " + item.Key);
             }
@@ -340,7 +376,7 @@ internal sealed class GlassSettingsPanel : UserControl
             SelectedIndex = 0; resetGlass.PerformClick();
             SelectedIndex = 1; resetAdvanced.PerformClick();
             SelectedIndex = 2; resetExperimental.PerformClick();
-            foreach (var item in switches) if (item.Value.Checked != (bool)item.Value.Tag || GetPrivateProfileInt("experimental", item.Key, 999, ini()) != ((bool)item.Value.Tag ? 1u : 0u)) throw new Exception("Reset switch failed: " + item.Key);
+            foreach (var item in switches) if ((item.Key!="painted_screens"||SupportsV11) && (item.Value.Checked != (bool)item.Value.Tag || GetPrivateProfileInt("experimental", item.Key, 999, ini()) != ((bool)item.Value.Tag ? 1u : 0u))) throw new Exception("Reset switch failed: " + item.Key);
             foreach (var item in values) if (GetPrivateProfileInt(Section(item.Key), item.Key, 999, ini()) != (uint)(int)item.Value.Tag) throw new Exception("Reset failed: " + item.Key);
             if (extra.Checked || dark.Checked || !seam.Checked || flip.Checked) throw new Exception("Reset toggles failed");
             if(ReadWindowShortcut()!="Pause")throw new Exception("Glass reset changed the shortcut");
@@ -361,8 +397,10 @@ internal sealed class ShortcutRecorder : Form
     readonly Label hint=new WsgLabel();
     readonly Button save=new WsgButton { Text="Save", Enabled=false, DialogResult=DialogResult.OK };
     internal string Shortcut { get; private set; }
-    internal ShortcutRecorder(string current) {
-        Text="Settings window shortcut"; Font=new Font("Segoe UI",10);
+    readonly string actionKey;
+    internal ShortcutRecorder(string current,string actionKey=null) {
+        this.actionKey=actionKey;
+        Text=actionKey==null?"Settings window shortcut":actionKey=="fix_on_off"?"Toggle glass fix shortcut":"Toggle green tint shortcut"; Font=new Font("Segoe UI",10);
         AutoScaleDimensions=new SizeF(96,96); AutoScaleMode=AutoScaleMode.Dpi;
         ClientSize=new Size(450,216); FormBorderStyle=FormBorderStyle.FixedDialog;
         MaximizeBox=false; MinimizeBox=false; ShowInTaskbar=false; StartPosition=FormStartPosition.CenterParent;
@@ -373,6 +411,7 @@ internal sealed class ShortcutRecorder : Form
         save.SetBounds(220,170,100,32);
         var cancel=new WsgButton { Text="Cancel", DialogResult=DialogResult.Cancel, Left=330,Top=170,Width=100,Height=32 };
         Controls.AddRange(new Control[]{existing,recorded,hint,save,cancel}); CancelButton=cancel;
+        if(actionKey!=null) { var none=new WsgButton {Text="Disable",Left=20,Top=170,Width=100,Height=32};none.Click+=delegate {Shortcut="None";DialogResult=DialogResult.OK;Close();};Controls.Add(none); }
         WsgTheme.Apply(this); HandleCreated+=delegate { WsgTheme.TitleBar(this); };
         Deactivate+=delegate { if(DialogResult==DialogResult.None) { DialogResult=DialogResult.Cancel; Close(); } };
     }
@@ -398,7 +437,7 @@ internal sealed class ShortcutRecorder : Form
         string name=SettingsWindowShortcut.KeyName(key);
         try {
             if(name==null)throw new ArgumentException("Try Ctrl + a key, Pause, ScrollLock or F13–F24.");
-            Shortcut=SettingsWindowShortcut.Normalize(((keys&Keys.Control)!=0?"Ctrl+":"")+((keys&Keys.Shift)!=0?"Shift+":"")+((keys&Keys.Alt)!=0?"Alt+":"")+name);
+            Shortcut=SettingsWindowShortcut.Normalize(((keys&Keys.Control)!=0?"Ctrl+":"")+((keys&Keys.Shift)!=0?"Shift+":"")+((keys&Keys.Alt)!=0?"Alt+":"")+name,actionKey);
             recorded.Text=Shortcut;hint.Text="Save to use this shortcut. Esc cancels.";save.Enabled=true;save.Select();
         } catch(ArgumentException e) { recorded.Text="Try another shortcut";hint.Text=e.Message; }
     }
@@ -427,7 +466,8 @@ internal static class SettingsWindowShortcut
         if(key>=Keys.NumPad0&&key<=Keys.NumPad9)return "Num"+((int)key-(int)Keys.NumPad0);
         string name;return namedKeys.TryGetValue(key,out name)?name:null;
     }
-    internal static string Normalize(string input) {
+    internal static string Normalize(string input,string actionKey=null) {
+        if(actionKey!=null&&String.Equals(input,"None",StringComparison.OrdinalIgnoreCase))return "None";
         if(input==null || input.Length>63)throw new ArgumentException("Enter a shortcut such as Ctrl+5, Pause or F13.");
         string[] parts=input.Split('+');
         bool ctrl=false,shift=false,alt=false;
@@ -447,7 +487,7 @@ internal static class SettingsWindowShortcut
         else foreach(string named in namedKeys.Values)
             if(string.Equals(key,named,StringComparison.OrdinalIgnoreCase)) { name=named;break; }
         if(name==null)throw new ArgumentException("Unsupported key. Try Ctrl+5, Pause, ScrollLock or F13-F24.");
-        if(ctrl && shift && !alt && function>=7 && function<=12)
+        if(ctrl && shift && !alt && function>=7 && function<=12 && !(actionKey=="fix_on_off"&&function==9) && !(actionKey=="green_tint"&&function==11))
             throw new ArgumentException("Ctrl+Shift+F7 through F12 are reserved for the fix's own controls.");
         if(alt && !ctrl && !shift && function==4)throw new ArgumentException("Alt+F4 closes MSFS. Choose another shortcut.");
         if(alt && !ctrl && !shift && (name=="Tab"||name=="Space"||name=="Enter"))
