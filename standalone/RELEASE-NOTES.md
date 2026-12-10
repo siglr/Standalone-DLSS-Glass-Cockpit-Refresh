@@ -1,11 +1,8 @@
-# Glass Cockpit Refresh v1.0.2.16
+# Glass Cockpit Refresh v1.0.2.17
 
-- Fixes all Settings controls becoming disabled after updating the official graphics DLL to v1.0.3.
-- Removes the DLL version allowlist. Newer official DLL versions keep the settings already supported by the app available; an app update is needed only when the settings themselves change.
-- Keeps the existing protection during install/update operations, incomplete installations, and while the ReShade add-on is running in MSFS.
-- Preserves glass settings, shortcuts, uninstall backups and separate OFXR settings. The official graphics files are unchanged; this app update does not replace the DLL already installed in MSFS.
-- Retains unversioned download filenames and the automatic compatibility-update route for older apps. No uninstall is needed: open the app normally to update.
-
-Latest official release remains the default for installation. The offline bundle remains official v1.0.2; an installed v1.0.3 is kept. Existing screenshots and videos are retained.
+- Adds the Painted screens setting and configurable fix on/off and green-tint hotkeys for official IFreemz graphics v1.1.x. Each action hotkey can be disabled; duplicate shortcuts are rejected.
+- Existing settings, settings-window shortcut, uninstall backups and separate OFXR configuration are preserved. New controls only appear for supported installed graphics versions.
+- Latest official release remains the default for online installation, including v1.1.1. The verified offline bundle remains official v1.0.2; updating the app does not replace your installed graphics files.
+- Existing users can open the app normally to update without uninstalling. Close MSFS before changing installed graphics files.
 
 Installer/settings support: siglr / WeSimGlide. Official graphics support: IFreemz.
